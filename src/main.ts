@@ -222,12 +222,20 @@ function renderClocks(c: Clocks): void {
     .join('');
 }
 
+const SHORT: Record<Status, string> = { OFF: 'OFF', SB: 'SB', D: 'D', ON: 'ON' };
+
+/** Phones get a narrower drawing with short labels so the full day fits without scrolling. */
+const isCompact = () => window.matchMedia('(max-width: 640px)').matches;
+
 function renderGrid(daySegs: Segment[], dayStart: number, dayEnd: number): void {
-  const left = 110;
-  const right = 70;
-  const width = 1000 - left - right;
+  const compact = isCompact();
+  const total = compact ? 420 : 1000; // drawing width in SVG units
+  const left = compact ? 32 : 110;
+  const right = compact ? 44 : 70;
+  const width = total - left - right;
   const top = 20;
-  const rowH = 40;
+  const rowH = compact ? 36 : 40;
+  const font = compact ? 11 : 13;
   const span = dayEnd - dayStart;
   const x = (t: number) => left + ((t - dayStart) / span) * width;
   const y = (s: Status) => top + STATUSES.indexOf(s) * rowH + rowH / 2;
@@ -236,18 +244,20 @@ function renderGrid(daySegs: Segment[], dayStart: number, dayEnd: number): void 
   // Rows and labels
   STATUSES.forEach((s, i) => {
     svg += `<rect x="${left}" y="${top + i * rowH}" width="${width}" height="${rowH}" fill="${i % 2 ? '#f9fafb' : '#fff'}" stroke="#d1d5db"/>`;
-    svg += `<text x="${left - 8}" y="${top + i * rowH + rowH / 2 + 4}" text-anchor="end" font-size="13" fill="${COLOR[s]}" font-weight="600">${LABEL[s]}</text>`;
+    svg += `<text x="${left - 8}" y="${top + i * rowH + rowH / 2 + 4}" text-anchor="end" font-size="${font}" fill="${COLOR[s]}" font-weight="600">${compact ? SHORT[s] : LABEL[s]}</text>`;
   });
   // Hour lines and quarter ticks
   for (let h = 0; h <= 24; h++) {
     const hx = left + (h / 24) * width;
     svg += `<line x1="${hx}" y1="${top}" x2="${hx}" y2="${top + 4 * rowH}" stroke="#9ca3af" stroke-width="${h % 12 ? 0.6 : 1.4}"/>`;
     const label = h === 0 || h === 24 ? 'M' : h === 12 ? 'N' : String(h % 12);
-    svg += `<text x="${hx}" y="${top - 6}" text-anchor="middle" font-size="11" fill="#6b7280">${label}</text>`;
+    if (!compact || h % 2 === 0) {
+      svg += `<text x="${hx}" y="${top - 6}" text-anchor="middle" font-size="11" fill="#6b7280">${label}</text>`;
+    }
     if (h < 24) {
       for (let q = 1; q < 4; q++) {
         const qx = hx + (q / 96) * width;
-        const len = q === 2 ? 10 : 6;
+        const len = q === 2 ? (compact ? 7 : 10) : compact ? 4 : 6;
         for (let r = 0; r < 4; r++) {
           svg += `<line x1="${qx}" y1="${top + r * rowH}" x2="${qx}" y2="${top + r * rowH + len}" stroke="#d1d5db"/>`;
         }
@@ -263,12 +273,14 @@ function renderGrid(daySegs: Segment[], dayStart: number, dayEnd: number): void 
   // Totals per row
   let grand = 0;
   STATUSES.forEach((s, i) => {
-    const total = daySegs.filter((g) => g.status === s).reduce((sum, g) => sum + g.end - g.start, 0);
-    grand += total;
-    svg += `<text x="${1000 - right + 10}" y="${top + i * rowH + rowH / 2 + 4}" font-size="13" font-weight="600">${fmtDuration(total)}</text>`;
+    const rowTotal = daySegs.filter((g) => g.status === s).reduce((sum, g) => sum + g.end - g.start, 0);
+    grand += rowTotal;
+    svg += `<text x="${total - right + 6}" y="${top + i * rowH + rowH / 2 + 4}" font-size="${font}" font-weight="600">${fmtDuration(rowTotal)}</text>`;
   });
-  svg += `<text x="${1000 - right + 10}" y="${top + 4 * rowH + 18}" font-size="12" fill="#6b7280">= ${fmtDuration(grand)}</text>`;
-  $<HTMLElement>('grid').innerHTML = svg;
+  svg += `<text x="${total - right + 6}" y="${top + 4 * rowH + 18}" font-size="${font - 1}" fill="#6b7280">= ${fmtDuration(grand)}</text>`;
+  const grid = $<HTMLElement>('grid');
+  grid.setAttribute('viewBox', `0 0 ${total} ${top + 4 * rowH + 25}`);
+  grid.innerHTML = svg;
 }
 
 function renderEvents(dayStart: number, dayEnd: number): void {
@@ -276,11 +288,11 @@ function renderEvents(dayStart: number, dayEnd: number): void {
     .filter((e) => e.time >= dayStart && e.time < dayEnd)
     .map(
       (e) => `<tr>
-        <td>${fmtTime(e.time)}</td>
-        <td><span class="pill" style="background:${COLOR[e.status]}">${LABEL[e.status]}</span></td>
-        <td>${esc(e.location)}</td>
-        <td>${esc(e.note)}</td>
-        <td><button data-delete="${e.id}" title="Delete entry">✕</button></td>
+        <td class="c-time">${fmtTime(e.time)}</td>
+        <td class="c-status"><span class="pill" style="background:${COLOR[e.status]}">${LABEL[e.status]}</span></td>
+        <td class="c-loc">${esc(e.location)}</td>
+        <td class="c-note">${esc(e.note)}</td>
+        <td class="c-del"><button data-delete="${e.id}" title="Delete entry" aria-label="Delete entry">✕</button></td>
       </tr>`,
     );
   $('events-body').innerHTML = rows.length
@@ -430,6 +442,8 @@ function init(): void {
   if (!state.events.length) loadDemo();
   render();
   setInterval(render, 30_000); // keep clocks ticking
+  // Redraw the grid when crossing the phone/desktop breakpoint (e.g. rotating a phone).
+  window.matchMedia('(max-width: 640px)').addEventListener('change', render);
 }
 
 init();
